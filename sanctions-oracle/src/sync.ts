@@ -598,6 +598,21 @@ async function syncSanctionsToDenylistInner(options: SyncOptions): Promise<SyncR
     }
     safeLogger.debug(message);
   };
+  const markCheckpointComplete = async (
+    address: string,
+    phase: 'address_check' | 'denylist_write' | 'denylist_remove',
+  ): Promise<void> => {
+    if (!checkpoint) return;
+    try {
+      await checkpoint.markComplete(address);
+    } catch (err) {
+      safeLogger.warn('sanctions-oracle: checkpoint update failed', {
+        address,
+        phase,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
 
   safeLogger.info('sanctions-oracle: starting sync', {
     total: addresses.length,
@@ -780,7 +795,7 @@ async function syncSanctionsToDenylistInner(options: SyncOptions): Promise<SyncR
           // Clean address: nothing left to do for it, so it can be checkpointed
           // now. Flagged addresses are checkpointed only after a successful
           // write (below) so an interrupted write is retried on resume.
-          await checkpoint?.markComplete(address);
+          await markCheckpointComplete(address, 'address_check');
         }
       } catch (err) {
         const durationMs = Date.now() - start;
@@ -901,7 +916,7 @@ async function syncSanctionsToDenylistInner(options: SyncOptions): Promise<SyncR
         span.setAttribute('denylist_write.tx_hash', result.hash);
         span.end('ok');
         written.push(address);
-        await checkpoint?.markComplete(address);
+        await markCheckpointComplete(address, 'denylist_write');
         safeLogger.info('sanctions-oracle: address written to denylist', {
           address,
           hash: result.hash,
@@ -949,7 +964,7 @@ async function syncSanctionsToDenylistInner(options: SyncOptions): Promise<SyncR
         span.setAttribute('denylist_remove.tx_hash', result.hash);
         span.end('ok');
         removed.push(address);
-        await checkpoint?.markComplete(address);
+        await markCheckpointComplete(address, 'denylist_remove');
         // Audit trail: every delisting is recorded with the clearing provider source.
         safeLogger.info('sanctions-oracle: address removed from denylist', {
           action: 'remove',
